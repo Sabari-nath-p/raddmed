@@ -26,6 +26,7 @@ import 'package:flutter_libserialport/flutter_libserialport.dart';
 /// | 18   | `18{VAL}\n`  | Set infusion flow rate               |
 /// | 21   | `2101\n`     | Timer/cycle end (Footswitch/Endovorus) |
 /// | 04   | `04\n`       | Device sync/reset — sent on port connect, on opening the Create Ablation and Active Ablation screens, on ending the procedure, and on closing Infusion Mode |
+/// | AC   | `AC`         | Forced exit — sent right after `04` when the user picks "Exit" in the connection-error dialog (see `DeviceExitHandshake`) |
 ///
 /// ### Incoming (Device → App)
 /// Current (Nextion-style) format — plain decimal values, no scaling.
@@ -40,6 +41,7 @@ import 'package:flutter_libserialport/flutter_libserialport.dart';
 /// | `n3.val`  | `n3.val=160\xFF\xFF\xFF` | Edge temperature, direct value (°C)          |
 /// | `tm0.en`  | `tm0.en=1\xFF\xFF\xFF`   | Footswitch PRESSED (level signal, held down) |
 /// |           | `tm0.en=0\xFF\xFF\xFF`   | Footswitch RELEASED                          |
+/// | `page N`  | `page 7\xFF\xFF\xFF`     | Device switched to page N. `page 7` is the reply to `04` / `04`+`AC` that confirms it is safe to leave Active Ablation / Infusion Mode. Also accepted: `PAGE7`, `page=7`, and the binary Nextion page-id reply `0x66 0x07`. |
 ///
 /// The footswitch is a level (dead-man) signal, not a one-shot pulse. Most
 /// of the time it only drives the app's LOCAL UI/timer state — but it DOES
@@ -236,12 +238,14 @@ class SerialService {
     if (_port == null || !_port!.isOpen) return false;
     try {
       //final bytes = Uint8List.fromList();
-      _port!.write(newcomd);
+      print(_port!.write(newcomd));
       return true;
     } catch (_) {
       return false;
     }
   }
+
+  
 
   // ── Convenience Senders ────────────────────────────────────────────────────
 
@@ -249,6 +253,63 @@ class SerialService {
   /// Ablation screen open, Active Ablation screen open, end of procedure,
   /// and Infusion Mode close.
   bool sendSync() => send('04');
+
+  /// Send `AC` — forced-exit command, sent right after `04` when the user
+  /// chooses "Exit" in the connection-error dialog.
+  bool sendExit() => send('AC');
+
+  // ── Request / reply ────────────────────────────────────────────────────────
+
+  /// Sends [commands] in order (with [gap] between them, so the device sees
+  /// separate commands rather than one merged byte run) and waits up to
+  /// [timeout] for the device to report `page [page]`.
+  ///
+  /// Returns `true` only when that page reply arrives in time. Returns
+  /// `false` straight away, without sending anything, when the port is not
+  /// connected, and `false` when a send fails, the port disconnects while
+  /// waiting, or [timeout] passes.
+  ///
+  /// The listener is attached BEFORE the first command is written, so a
+  /// fast reply cannot be missed.
+  Future<bool> sendAndAwaitPage(
+    List<String> commands, {
+    int page = 7,
+    required Duration timeout,
+    Duration gap = const Duration(milliseconds: 100),
+  }) async {
+    if (!isConnected) return false;
+
+    final done = Completer<bool>();
+    void finish(bool ok) {
+      if (!done.isCompleted) done.complete(ok);
+    }
+
+    final dataSub = dataStream.listen((c) {
+      if (c.type == SerialCommandType.page && c.value.toInt() == page) {
+        finish(true);
+      }
+    });
+    final statusSub = statusStream.listen((s) {
+      if (!s.connected) finish(false);
+    });
+    final timer = Timer(timeout, () => finish(false));
+
+    try {
+      for (var i = 0; i < commands.length; i++) {
+        if (i > 0) await Future.delayed(gap);
+        if (done.isCompleted) break; // already answered / disconnected
+        if (!send(commands[i])) {
+          finish(false);
+          break;
+        }
+      }
+      return await done.future;
+    } finally {
+      timer.cancel();
+      await dataSub.cancel();
+      await statusSub.cancel();
+    }
+  }
 
   /// Send `11` — start procedure
   bool sendStartProcedure() => send('11');
@@ -358,8 +419,36 @@ class SerialService {
     }
   }
 
+  /// `page 7`, `PAGE7`, `page=7` … → 7
+  static final _pageRegex = RegExp(r'^page\s*=?\s*(\d+)$', caseSensitive: false);
+
   void _parseLine(String line) {
     print(line);
+
+    // ── Page change ─────────────────────────────────────────────────────────
+    // Text form: `page 7` (any case, optional space / `=`).
+    final pageMatch = _pageRegex.firstMatch(line);
+    if (pageMatch != null) {
+      _dataCtrl.add(
+        SerialCommand(
+          type: SerialCommandType.page,
+          value: double.parse(pageMatch.group(1)!),
+          raw: line,
+        ),
+      );
+      return;
+    }
+    // Binary Nextion "current page id" reply: 0x66 <pageId> FF FF FF.
+    if (line.length == 2 && line.codeUnitAt(0) == 0x66) {
+      _dataCtrl.add(
+        SerialCommand(
+          type: SerialCommandType.page,
+          value: line.codeUnitAt(1).toDouble(),
+          raw: line,
+        ),
+      );
+      return;
+    }
 
     // ── Current (Nextion-style) protocol ────────────────────────────────────
     // n1.val=<int> → power (direct value, no scaling), e.g. n1.val=150 = 150 W
@@ -514,6 +603,7 @@ enum SerialCommandType {
   edgeTemp, // n3.val (legacy: 23)
   voltage, // n1.val — power (legacy: 24)
   footswitch, // tm0.en — level signal, value 1.0=pressed / 0.0=released (legacy: 25)
+  page, // `page N` — device switched to page N (value = N)
   unknown,
 }
 

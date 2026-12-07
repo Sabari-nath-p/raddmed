@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:raddmed/Models/ProcedureModel.dart';
 import 'package:raddmed/Repositories/ProcedureRepository.dart';
 import 'package:raddmed/Services/SerialService.dart';
+import 'package:raddmed/Widgets/DeviceExitHandshake.dart';
 import 'package:raddmed/Widgets/UnifiedHeader.dart';
 
 const _kNavy = Color(0xFF0D1B2A);
@@ -23,6 +24,32 @@ const _kBorder = Color(0xFFE4E8EF);
 const _kSubText = Color(0xFF8A96A8);
 const _kOrange = Color(0xFFEA580C);
 const _kTeal = Color(0xFF0EA5A5);
+
+// ── Responsive layout ────────────────────────────────────────────────────────
+// The screen was designed for a ~1800×1000 window. Below that everything is
+// scaled down (text via MediaQuery.textScaler, fixed sizes via _UiScale),
+// never up, so large monitors keep the original look.
+const _kDesignWidth = 1800.0;
+const _kDesignHeight = 1000.0;
+const _kMinScale = 0.6;
+
+/// Below this width the two-column layout becomes one scrolling column.
+const _kWideBreakpoint = 1100.0;
+
+/// Below this width parameter controls stack one per row.
+const _kParamStackBreakpoint = 720.0;
+
+/// Provides the current UI scale factor to the private widgets of this file.
+class _UiScale extends InheritedWidget {
+  final double scale;
+  const _UiScale({required this.scale, required super.child});
+
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_UiScale>()?.scale ?? 1.0;
+
+  @override
+  bool updateShouldNotify(_UiScale old) => old.scale != scale;
+}
 
 class _LogEntry {
   final String time;
@@ -338,6 +365,10 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
               );
             }
           }
+          break;
+        case SerialCommandType.page:
+          // Page replies are consumed by the exit handshake
+          // (SerialService.sendAndAwaitPage); nothing to update here.
           break;
         case SerialCommandType.unknown:
           if (cmd.raw != null) {
@@ -789,7 +820,21 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
   // ── Footswitch state is driven by the tm0.en level signal ──────────────────
 
   // ── End Procedure ──────────────────────────────────────────────────────────
+  /// True while the end-procedure handshake is running, so a second click
+  /// (or a back key) cannot start it twice.
+  bool _ending = false;
+
   Future<void> _endProcedure() async {
+    if (_ending) return;
+    _ending = true;
+    try {
+      await _endProcedureInner();
+    } finally {
+      _ending = false;
+    }
+  }
+
+  Future<void> _endProcedureInner() async {
     if (_isOvenOn) _stopOven();
     if (_isPumpOn || _pumpWaiting) {
       setState(() {
@@ -817,8 +862,18 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
       _edgeTempSet = false;
       _isPaused = false;
     });
-    _serial.sendSync();
     _log('Procedure ended by user.', level: 'warning');
+
+    // Send 04 and wait for the device to confirm with PAGE 7 (4 s). On
+    // timeout or no connection the user gets Retry / Exit; Exit sends
+    // 04 + AC and waits 5 s more. See runDeviceExitHandshake.
+    await runDeviceExitHandshake(
+      context,
+      log: (msg, level) {
+        if (mounted) _log(msg, level: level);
+      },
+    );
+    if (!mounted) return;
 
     if (widget.procedure != null) {
       final logJson = jsonEncode(_logs.map((e) => e.toJson()).toList());
@@ -828,11 +883,11 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
       await ProcedureRepository.updateProcedure(widget.procedure!);
     }
 
-    await Future.delayed(const Duration(milliseconds: 150));
     if (mounted) Navigator.of(context).pop();
   }
 
   void _confirmEnd() {
+    if (_ending) return;
     if (!_isPumpOn && !_isOvenOn && !_pumpWaiting) {
       _endProcedure();
       return;
@@ -882,57 +937,126 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
   // ─────────────────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
+    // Block system back / Esc from leaving without the device handshake —
+    // route it through End Procedure instead.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmEnd();
+      },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          _screenW = constraints.maxWidth;
+          _ui = math
+              .min(
+                constraints.maxWidth / _kDesignWidth,
+                constraints.maxHeight / _kDesignHeight,
+              )
+              .clamp(_kMinScale, 1.0);
+          final mq = MediaQuery.of(context);
+          return MediaQuery(
+            data: mq.copyWith(
+              textScaler: TextScaler.linear(mq.textScaler.scale(1.0) * _ui),
+            ),
+            child: _UiScale(scale: _ui, child: _buildScaffold()),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Current UI scale (1.0 at the design size, down to [_kMinScale]).
+  /// Set on every build by the LayoutBuilder above.
+  double _ui = 1.0;
+
+  /// Current screen width, set on every build.
+  double _screenW = _kDesignWidth;
+
+  bool get _isWide => _screenW >= _kWideBreakpoint;
+
+  Widget _buildScaffold() {
+    final gap = 12 * _ui;
     return Scaffold(
       backgroundColor: _kBg,
       body: Column(
         children: [
           _buildHeader(),
           Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                //     _buildSidebar(),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      children: [
-                        _buildMetricsRow(),
-                        const SizedBox(height: 12),
-                        Expanded(
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              // Left: parameters
-                              Expanded(flex: 5, child: _buildParametersPanel()),
-                              const SizedBox(width: 12),
-                              // Right: controls + graphs
-                              Expanded(
-                                flex: 5,
-                                child: Column(
-                                  children: [
-                                    _buildControlButtons(),
-                                    if (_isFootswitchMode(_mode) ||
-                                        _isEndoMode(_mode)) ...[
-                                      const SizedBox(height: 10),
-                                      _buildCycleCountRow(),
-                                    ],
-                                    const SizedBox(height: 10),
-                                    Expanded(child: _buildGraphsPanel()),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+            child: Padding(
+              padding: EdgeInsets.all(14 * _ui),
+              child: _isWide ? _buildWideBody(gap) : _buildNarrowBody(gap),
             ),
           ),
           _buildBottomBar(),
+        ],
+      ),
+    );
+  }
+
+  /// Two columns that fill the window: parameters on the left, controls and
+  /// the graph on the right. If the window is too short for that, the same
+  /// layout is kept at its minimum height and scrolls vertically.
+  Widget _buildWideBody(double gap) {
+    final showCycle = _isFootswitchMode(_mode) || _isEndoMode(_mode);
+    final content = Column(
+      children: [
+        _buildMetricsRow(),
+        SizedBox(height: gap),
+        Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Left: parameters
+              Expanded(flex: 5, child: _buildParametersPanel()),
+              SizedBox(width: gap),
+              // Right: controls + graphs
+              Expanded(
+                flex: 5,
+                child: Column(
+                  children: [
+                    _buildControlButtons(),
+                    if (showCycle) ...[
+                      SizedBox(height: 10 * _ui),
+                      _buildCycleCountRow(),
+                    ],
+                    SizedBox(height: 10 * _ui),
+                    Expanded(child: _buildGraphsPanel()),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    // Smallest height at which the parameter rows and graph still fit.
+    final minHeight = (_isEndoMode(_mode) ? 720.0 : 600.0) * _ui;
+    return LayoutBuilder(
+      builder: (context, c) {
+        if (c.maxHeight >= minHeight) return content;
+        return SingleChildScrollView(
+          child: SizedBox(height: minHeight, child: content),
+        );
+      },
+    );
+  }
+
+  /// One scrolling column for narrow windows.
+  Widget _buildNarrowBody(double gap) {
+    final showCycle = _isFootswitchMode(_mode) || _isEndoMode(_mode);
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildMetricsRow(),
+          SizedBox(height: gap),
+          _buildControlButtons(),
+          if (showCycle) ...[SizedBox(height: 10 * _ui), _buildCycleCountRow()],
+          SizedBox(height: gap),
+          _buildParametersPanel(fillHeight: false),
+          SizedBox(height: gap),
+          SizedBox(height: 300 * _ui, child: _buildGraphsPanel()),
         ],
       ),
     );
@@ -1090,12 +1214,18 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
             const SizedBox(width: 10),
             _vDiv(),
             _hChip('Patient', proc.patientName),
-            _vDiv(),
-            _hChip('Area', proc.category.isNotEmpty ? proc.category : 'N/A'),
+            // Area and Physician only on wider windows; the header scrolls
+            // horizontally if it still doesn't fit.
+            if (_screenW >= 1400) ...[
+              _vDiv(),
+              _hChip('Area', proc.category.isNotEmpty ? proc.category : 'N/A'),
+            ],
             _vDiv(),
             _hChip('Start', startStr),
-            _vDiv(),
-            _hChip('Physician', proc.initiatedByUserName),
+            if (_screenW >= 1400) ...[
+              _vDiv(),
+              _hChip('Physician', proc.initiatedByUserName),
+            ],
           ],
         ],
       ),
@@ -1176,21 +1306,37 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
         ),
     ];
 
-    return SizedBox(
-      height: 180,
-      child: Row(
-        children: metrics
-            .map(
-              (m) => Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 10),
-                  child: _MetricCard(def: m, active: _isOvenOn && !_isPaused),
+    // Wide: all cards in one row. Narrow: 3 (or 2) per row.
+    final perRow = _isWide ? metrics.length : (_screenW >= 600 ? 3 : 2);
+    final cardHeight = (_isWide ? 180.0 : 150.0) * _ui;
+    final active = _isOvenOn && !_isPaused;
+
+    final rows = <Widget>[];
+    for (var i = 0; i < metrics.length; i += perRow) {
+      final chunk = metrics.sublist(i, math.min(i + perRow, metrics.length));
+      if (rows.isNotEmpty) rows.add(SizedBox(height: 10 * _ui));
+      rows.add(
+        SizedBox(
+          height: cardHeight,
+          child: Row(
+            children: [
+              for (var j = 0; j < perRow; j++)
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      right: j < perRow - 1 ? 10 * _ui : 0,
+                    ),
+                    child: j < chunk.length
+                        ? _MetricCard(def: chunk[j], active: active)
+                        : const SizedBox.shrink(),
+                  ),
                 ),
-              ),
-            )
-            .toList(),
-      ),
-    );
+            ],
+          ),
+        ),
+      );
+    }
+    return Column(mainAxisSize: MainAxisSize.min, children: rows);
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -1199,13 +1345,48 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
   //   Row 2: Shaft Temp Target | Edge Temp Target
   //   Row 3: Pump Flow Rate (Endovorus only)
   // ─────────────────────────────────────────────────────────────────────────
-  Widget _buildParametersPanel() {
+  /// [fillHeight] true: rows share the panel's height (wide layout).
+  /// false: rows take their natural height (narrow, scrolling layout), and
+  /// on very narrow windows each pair stacks one control per row.
+  Widget _buildParametersPanel({bool fillHeight = true}) {
     // Parameters are locked only while the oven (ablation) is actively running
     // (including while paused — the procedure is still considered in progress).
     final locked = _isOvenOn;
+    final stack = !fillHeight && _screenW < _kParamStackBreakpoint;
+    final gap = 12 * _ui;
+    final rowGap = 10 * _ui;
+
+    Widget section(Widget child) => fillHeight ? Expanded(child: child) : child;
+
+    Widget pair(Widget a, Widget b) => stack
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              a,
+              SizedBox(height: rowGap * 1.5),
+              b,
+            ],
+          )
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: a),
+              SizedBox(width: gap),
+              Expanded(child: b),
+            ],
+          );
+
+    final divider = [
+      SizedBox(height: rowGap),
+      const Divider(color: _kBorder, height: 1),
+      SizedBox(height: rowGap),
+    ];
+
     return _Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: fillHeight ? MainAxisSize.max : MainAxisSize.min,
         children: [
           // Title row
           Row(
@@ -1216,7 +1397,7 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
                   color: _kBlue.withOpacity(0.1),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Icon(Icons.tune_rounded, size: 16, color: _kBlue),
+                child: Icon(Icons.tune_rounded, size: 16 * _ui, color: _kBlue),
               ),
               const SizedBox(width: 10),
               const Text(
@@ -1231,166 +1412,142 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
               if (locked) _LockBadge(),
             ],
           ),
-          const SizedBox(height: 10),
-          const Divider(color: _kBorder, height: 1),
-          const SizedBox(height: 10),
+          ...divider,
 
           // ── Row 1: Power | Duration ──
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _BigParamControl(
-                    label: 'Output Power',
-                    icon: Icons.bolt,
-                    color: _kBlue,
-                    value: _powerWatts,
-                    unit: 'W',
-                    hint: '5–150 W',
-                    min: 0,
-                    max: 150,
-                    step: 5,
-                    locked: locked,
-                    isSet: _powerSet,
-                    onChanged: (v) {
-                      setState(() {
-                        _powerWatts = v;
-                        _powerSet = false; // changing value resets SET state
-                      });
-                    },
-                    onSet: (v) {
-                      setState(() => _powerSet = true);
-                      _serial.sendPower(v);
-                      _log(
-                        'SET Power: $v W → sent 12${v.toRadixString(16).toUpperCase().padLeft(2, '0')}',
-                        level: 'info',
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _BigParamControl(
-                    label: _mode == 'Continuous' ? 'Duration' : 'Cycle Timer',
-                    icon: Icons.timer_outlined,
-                    color: _kGreen,
-                    value: _mode == 'Continuous'
-                        ? _timerMinutes
-                        : _timerSeconds,
-                    unit: _mode == 'Continuous' ? 'min' : 's',
-                    hint: _mode == 'Continuous' ? '1–60 min' : '10–300 s',
-                    min: _mode == 'Continuous' ? 1 : 10,
-                    max: _mode == 'Continuous' ? 60 : 300,
-                    step: 1,
-                    locked: locked,
-                    isSet: _timerSet,
-                    onChanged: (v) {
-                      setState(() {
-                        if (_mode == 'Continuous') {
-                          _timerMinutes = v;
-                          if (!_isOvenOn) _remainingSeconds = v * 60;
-                        } else {
-                          _timerSeconds = v;
-                          if (!_isOvenOn) _remainingSeconds = v;
-                        }
-                        _timerSet = false; // changing value resets SET state
-                      });
-                    },
-                    onSet: (v) {
-                      setState(() => _timerSet = true);
-                      //   final secs = _mode == 'Continuous' ? v * 60 : v;
-                      _serial.sendTimer(v);
-                    },
-                  ),
-                ),
-              ],
+          section(
+            pair(
+              _BigParamControl(
+                label: 'Output Power',
+                icon: Icons.bolt,
+                color: _kBlue,
+                value: _powerWatts,
+                unit: 'W',
+                hint: '5–150 W',
+                min: 0,
+                max: 150,
+                step: 5,
+                locked: locked,
+                isSet: _powerSet,
+                onChanged: (v) {
+                  setState(() {
+                    _powerWatts = v;
+                    _powerSet = false; // changing value resets SET state
+                  });
+                },
+                onSet: (v) {
+                  setState(() => _powerSet = true);
+                  _serial.sendPower(v);
+                  _log(
+                    'SET Power: $v W → sent 12${v.toRadixString(16).toUpperCase().padLeft(2, '0')}',
+                    level: 'info',
+                  );
+                },
+              ),
+              _BigParamControl(
+                label: _mode == 'Continuous' ? 'Duration' : 'Cycle Timer',
+                icon: Icons.timer_outlined,
+                color: _kGreen,
+                value: _mode == 'Continuous' ? _timerMinutes : _timerSeconds,
+                unit: _mode == 'Continuous' ? 'min' : 's',
+                hint: _mode == 'Continuous' ? '1–60 min' : '10–300 s',
+                min: _mode == 'Continuous' ? 1 : 10,
+                max: _mode == 'Continuous' ? 60 : 300,
+                step: 1,
+                locked: locked,
+                isSet: _timerSet,
+                onChanged: (v) {
+                  setState(() {
+                    if (_mode == 'Continuous') {
+                      _timerMinutes = v;
+                      if (!_isOvenOn) _remainingSeconds = v * 60;
+                    } else {
+                      _timerSeconds = v;
+                      if (!_isOvenOn) _remainingSeconds = v;
+                    }
+                    _timerSet = false; // changing value resets SET state
+                  });
+                },
+                onSet: (v) {
+                  setState(() => _timerSet = true);
+                  //   final secs = _mode == 'Continuous' ? v * 60 : v;
+                  _serial.sendTimer(v);
+                },
+              ),
             ),
           ),
 
-          const SizedBox(height: 10),
-          const Divider(color: _kBorder, height: 1),
-          const SizedBox(height: 10),
+          ...divider,
 
           // ── Row 2: Shaft Temp Target | Edge Temp Target ──
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _BigParamControl(
-                    label: 'Shaft Temp Target',
-                    icon: Icons.thermostat,
-                    color: _kAmber,
-                    value: _shaftTempTarget,
-                    unit: '°C',
-                    hint: '20–100 °C',
-                    min: 20,
-                    max: 100,
-                    step: 1,
-                    locked: locked,
-                    isSet: _shaftTempSet,
-                    onChanged: (v) {
-                      setState(() {
-                        _shaftTempTarget = v;
-                        _shaftTempSet = false;
-                      });
-                    },
-                    onSet: (v) {
-                      setState(() => _shaftTempSet = true);
-                      // Requires SerialService.sendShaftTemp(int) — see
-                      // note at top of this file.
-                      _serial.sendShaftTemp(v);
-                      _log(
-                        'SET Shaft Temp Target: $v °C → sent 18${v.toRadixString(16).toUpperCase().padLeft(2, '0')}',
-                        level: 'info',
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _BigParamControl(
-                    label: 'Edge Temp Target',
-                    icon: Icons.device_thermostat,
-                    color: _kOrange,
-                    value: _edgeTempTarget,
-                    unit: '°C',
-                    hint: '20–100 °C',
-                    min: 20,
-                    max: 100,
-                    step: 1,
-                    locked: locked,
-                    isSet: _edgeTempSet,
-                    onChanged: (v) {
-                      setState(() {
-                        _edgeTempTarget = v;
-                        _edgeTempSet = false;
-                      });
-                    },
-                    onSet: (v) {
-                      setState(() => _edgeTempSet = true);
-                      // Requires SerialService.sendEdgeTemp(int) — see
-                      // note at top of this file.
-                      _serial.sendEdgeTemp(v);
-                      _log(
-                        'SET Edge Temp Target: $v °C → sent 19${v.toRadixString(16).toUpperCase().padLeft(2, '0')}',
-                        level: 'info',
-                      );
-                    },
-                  ),
-                ),
-              ],
+          section(
+            pair(
+              _BigParamControl(
+                label: 'Shaft Temp Target',
+                icon: Icons.thermostat,
+                color: _kAmber,
+                value: _shaftTempTarget,
+                unit: '°C',
+                hint: '20–100 °C',
+                min: 20,
+                max: 100,
+                step: 1,
+                locked: locked,
+                isSet: _shaftTempSet,
+                onChanged: (v) {
+                  setState(() {
+                    _shaftTempTarget = v;
+                    _shaftTempSet = false;
+                  });
+                },
+                onSet: (v) {
+                  setState(() => _shaftTempSet = true);
+                  // Requires SerialService.sendShaftTemp(int) — see
+                  // note at top of this file.
+                  _serial.sendShaftTemp(v);
+                  _log(
+                    'SET Shaft Temp Target: $v °C → sent 18${v.toRadixString(16).toUpperCase().padLeft(2, '0')}',
+                    level: 'info',
+                  );
+                },
+              ),
+              _BigParamControl(
+                label: 'Edge Temp Target',
+                icon: Icons.device_thermostat,
+                color: _kOrange,
+                value: _edgeTempTarget,
+                unit: '°C',
+                hint: '20–100 °C',
+                min: 20,
+                max: 100,
+                step: 1,
+                locked: locked,
+                isSet: _edgeTempSet,
+                onChanged: (v) {
+                  setState(() {
+                    _edgeTempTarget = v;
+                    _edgeTempSet = false;
+                  });
+                },
+                onSet: (v) {
+                  setState(() => _edgeTempSet = true);
+                  // Requires SerialService.sendEdgeTemp(int) — see
+                  // note at top of this file.
+                  _serial.sendEdgeTemp(v);
+                  _log(
+                    'SET Edge Temp Target: $v °C → sent 19${v.toRadixString(16).toUpperCase().padLeft(2, '0')}',
+                    level: 'info',
+                  );
+                },
+              ),
             ),
           ),
 
           // ── Row 3: Pump Flow Rate (Endovorus only) — 0–250 L/min ──
           if (_isEndoMode(_mode)) ...[
-            const SizedBox(height: 10),
-            const Divider(color: _kBorder, height: 1),
-            const SizedBox(height: 10),
-            Expanded(
-              child: _BigParamControl(
+            ...divider,
+            section(
+              _BigParamControl(
                 label: 'Pump Flow Rate',
                 icon: Icons.water_drop_outlined,
                 color: _kOrange,
@@ -1721,9 +1878,9 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
                   color: _kPurple.withOpacity(0.1),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.show_chart_rounded,
-                  size: 16,
+                  size: 16 * _ui,
                   color: _kPurple,
                 ),
               ),
@@ -1799,68 +1956,84 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
   // ─────────────────────────────────────────────────────────────────────────
   Widget _buildBottomBar() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      padding: EdgeInsets.symmetric(horizontal: 20 * _ui, vertical: 12 * _ui),
       decoration: const BoxDecoration(
         color: _kCard,
         border: Border(top: BorderSide(color: _kBorder)),
       ),
       child: Row(
         children: [
-          // Mute toggle
-          _BarBtn(
-            label: _isMuted ? 'Unmute Sound' : 'Mute Sound',
-            icon: _isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-            active: _isMuted,
-            activeColor: _kAmber,
-            onTap: () => setState(() => _isMuted = !_isMuted),
-          ),
-          const SizedBox(width: 10),
-          // ── TEST-ONLY: mock footswitch buttons (tm0.en=1 / tm0.en=0) ──
-          if (_isFootswitchMode(_mode) || _isEndoMode(_mode)) ...[
-            _BarBtn(
-              label: 'Mock tm0.en=1',
-              icon: Icons.touch_app_rounded,
-              active: _footswitchActive,
-              activeColor: _kGreen,
-              onTap: () => _mockFootswitch(true),
-            ),
-            const SizedBox(width: 10),
-            _BarBtn(
-              label: 'Mock tm0.en=0',
-              icon: Icons.touch_app_outlined,
-              active: !_footswitchActive,
-              activeColor: _kSubText,
-              onTap: () => _mockFootswitch(false),
-            ),
-            const SizedBox(width: 10),
-          ],
-          // Beep flash
-          if (_isOvenOn && !_isPaused && !_isMuted && _beepFlash)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: _kRed.withOpacity(0.08),
-                borderRadius: BorderRadius.circular(7),
-                border: Border.all(color: _kRed.withOpacity(0.3)),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
+          // Left-hand buttons scroll sideways if the window is too narrow,
+          // so End Procedure always stays visible on the right.
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
                 children: [
-                  Icon(Icons.volume_up, color: _kRed, size: 12),
-                  SizedBox(width: 4),
-                  Text(
-                    'BEEP',
-                    style: TextStyle(
-                      color: _kRed,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1,
-                    ),
+                  // Mute toggle
+                  _BarBtn(
+                    label: _isMuted ? 'Unmute Sound' : 'Mute Sound',
+                    icon: _isMuted
+                        ? Icons.volume_off_rounded
+                        : Icons.volume_up_rounded,
+                    active: _isMuted,
+                    activeColor: _kAmber,
+                    onTap: () => setState(() => _isMuted = !_isMuted),
                   ),
+                  const SizedBox(width: 10),
+                  // ── TEST-ONLY: mock footswitch buttons (tm0.en=1 / tm0.en=0) ──
+                  if (_isFootswitchMode(_mode) || _isEndoMode(_mode)) ...[
+                    _BarBtn(
+                      label: 'Mock tm0.en=1',
+                      icon: Icons.touch_app_rounded,
+                      active: _footswitchActive,
+                      activeColor: _kGreen,
+                      onTap: () => _mockFootswitch(true),
+                    ),
+                    const SizedBox(width: 10),
+                    _BarBtn(
+                      label: 'Mock tm0.en=0',
+                      icon: Icons.touch_app_outlined,
+                      active: !_footswitchActive,
+                      activeColor: _kSubText,
+                      onTap: () => _mockFootswitch(false),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  // Beep flash
+                  if (_isOvenOn && !_isPaused && !_isMuted && _beepFlash)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _kRed.withOpacity(0.08),
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(color: _kRed.withOpacity(0.3)),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.volume_up, color: _kRed, size: 12),
+                          SizedBox(width: 4),
+                          Text(
+                            'BEEP',
+                            style: TextStyle(
+                              color: _kRed,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                 ],
               ),
             ),
-          const Spacer(),
+          ),
+          const SizedBox(width: 10),
           // End Procedure — always available, regardless of pause state.
           OutlinedButton.icon(
             onPressed: _confirmEnd,
@@ -1878,7 +2051,10 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
               ),
             ),
             style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+              padding: EdgeInsets.symmetric(
+                horizontal: 24 * _ui,
+                vertical: 14 * _ui,
+              ),
               side: const BorderSide(color: _kBorder),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(8),
@@ -1932,13 +2108,14 @@ class _BigParamControl extends StatelessWidget {
   Widget build(BuildContext context) {
     final pct = ((value - min) / (max - min)).clamp(0.0, 1.0);
     final confirmedColor = isSet && !locked ? _kGreen : color;
+    final ui = _UiScale.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Row(
           children: [
-            Icon(icon, size: 16, color: locked ? _kSubText : color),
+            Icon(icon, size: 16 * ui, color: locked ? _kSubText : color),
             const SizedBox(width: 6),
             Expanded(
               child: Text(
@@ -1954,7 +2131,10 @@ class _BigParamControl extends StatelessWidget {
             // Value display badge — green border when SET is confirmed
             AnimatedContainer(
               duration: const Duration(milliseconds: 200),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: EdgeInsets.symmetric(
+                horizontal: 10 * ui,
+                vertical: 6 * ui,
+              ),
               decoration: BoxDecoration(
                 color: (locked ? _kSubText : color).withOpacity(0.1),
                 borderRadius: BorderRadius.circular(8),
@@ -1978,10 +2158,7 @@ class _BigParamControl extends StatelessWidget {
                 onTap: locked ? null : () => onSet!(value),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 10,
-                  ),
+                  padding: EdgeInsets.all(10 * ui),
                   decoration: BoxDecoration(
                     color: locked
                         ? Colors.grey.shade100
@@ -2002,9 +2179,9 @@ class _BigParamControl extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (isSet && !locked) ...[
-                        const Icon(
+                        Icon(
                           Icons.check_rounded,
-                          size: 15,
+                          size: 15 * ui,
                           color: _kGreen,
                         ),
                         const SizedBox(width: 3),
@@ -2038,25 +2215,25 @@ class _BigParamControl extends StatelessWidget {
             // Slider — drag to set value directly, snapped to `step`.
             Expanded(
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                padding: EdgeInsets.symmetric(horizontal: 8 * ui),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     SliderTheme(
                       data: SliderTheme.of(context).copyWith(
-                        trackHeight: 22,
+                        trackHeight: 22 * ui,
                         activeTrackColor: locked
                             ? _kSubText.withOpacity(0.3)
                             : color,
                         inactiveTrackColor: Colors.grey.shade200,
                         thumbColor: locked ? _kSubText : color,
                         overlayColor: color.withOpacity(0.15),
-                        thumbShape: const RoundSliderThumbShape(
-                          enabledThumbRadius: 14,
+                        thumbShape: RoundSliderThumbShape(
+                          enabledThumbRadius: 14 * ui,
                         ),
                         trackShape: const RoundedRectSliderTrackShape(),
-                        overlayShape: const RoundSliderOverlayShape(
-                          overlayRadius: 22,
+                        overlayShape: RoundSliderOverlayShape(
+                          overlayRadius: 22 * ui,
                         ),
                       ),
                       child: Slider(
@@ -2157,14 +2334,15 @@ class _BigStepBtnState extends State<_BigStepBtn> {
 
   @override
   Widget build(BuildContext context) {
+    final ui = _UiScale.of(context);
     return GestureDetector(
       onTap: widget.enabled ? widget.onStep : null,
       onLongPressStart: widget.enabled ? (_) => _startAutoRepeat() : null,
       onLongPressEnd: widget.enabled ? (_) => _stopAutoRepeat() : null,
       onLongPressCancel: widget.enabled ? _stopAutoRepeat : null,
       child: Container(
-        width: 52,
-        height: 52,
+        width: 52 * ui,
+        height: 52 * ui,
         decoration: BoxDecoration(
           color: widget.enabled
               ? widget.color.withOpacity(0.1)
@@ -2176,7 +2354,7 @@ class _BigStepBtnState extends State<_BigStepBtn> {
         ),
         child: Icon(
           widget.icon,
-          size: 26,
+          size: 26 * ui,
           color: widget.enabled ? widget.color : _kSubText.withOpacity(0.4),
         ),
       ),
@@ -2218,11 +2396,12 @@ class _HardwareButton extends StatelessWidget {
         : enabled
         ? inactiveColor
         : _kSubText;
+    final ui = _UiScale.of(context);
     Widget btn = GestureDetector(
       onTap: enabled ? onTap : null,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 250),
-        padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+        padding: EdgeInsets.symmetric(vertical: 28 * ui, horizontal: 12 * ui),
         decoration: BoxDecoration(
           color: enabled
               ? effectiveColor.withOpacity(active ? 0.12 : 0.07)
@@ -2247,21 +2426,32 @@ class _HardwareButton extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 36, color: enabled ? effectiveColor : _kSubText),
-            const SizedBox(height: 12),
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 0.5,
-                color: enabled ? effectiveColor : _kSubText,
+            Icon(
+              icon,
+              size: 36 * ui,
+              color: enabled ? effectiveColor : _kSubText,
+            ),
+            SizedBox(height: 12 * ui),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.5,
+                  color: enabled ? effectiveColor : _kSubText,
+                ),
               ),
             ),
-            const SizedBox(height: 6),
+            SizedBox(height: 6 * ui),
             Text(
               !enabled && disabledHint != null ? disabledHint! : statusLine,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12,
                 color: active ? effectiveColor.withOpacity(0.8) : _kSubText,
@@ -2559,7 +2749,7 @@ class _Card extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     width: double.infinity,
-    padding: const EdgeInsets.all(16),
+    padding: EdgeInsets.all(16 * _UiScale.of(context)),
     decoration: BoxDecoration(
       color: _kCard,
       borderRadius: BorderRadius.circular(14),
@@ -2589,7 +2779,10 @@ class _MetricCard extends StatelessWidget {
   const _MetricCard({required this.def, required this.active});
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+    padding: EdgeInsets.symmetric(
+      horizontal: 20 * _UiScale.of(context),
+      vertical: 14 * _UiScale.of(context),
+    ),
     decoration: BoxDecoration(
       color: _kCard,
       borderRadius: BorderRadius.circular(16),
@@ -2609,7 +2802,7 @@ class _MetricCard extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(def.icon, size: 24, color: def.color),
+            Icon(def.icon, size: 24 * _UiScale.of(context), color: def.color),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -2624,34 +2817,41 @@ class _MetricCard extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 16),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text(
-              def.value,
-              style: TextStyle(
-                fontSize: 70,
-                fontWeight: FontWeight.w900,
-                color: def.color,
-                height: 1,
-              ),
-            ),
-            if (def.unit.isNotEmpty) ...[
-              const SizedBox(width: 6),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Text(
-                  def.unit,
-                  style: const TextStyle(
-                    fontSize: 25,
-                    fontWeight: FontWeight.w600,
-                    color: _kSubText,
+        SizedBox(height: 12 * _UiScale.of(context)),
+        // Shrinks the big value instead of overflowing on narrow cards.
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  def.value,
+                  style: TextStyle(
+                    fontSize: 70,
+                    fontWeight: FontWeight.w900,
+                    color: def.color,
+                    height: 1,
                   ),
                 ),
-              ),
-            ],
-          ],
+                if (def.unit.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      def.unit,
+                      style: const TextStyle(
+                        fontSize: 25,
+                        fontWeight: FontWeight.w600,
+                        color: _kSubText,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
       ],
     ),

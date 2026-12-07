@@ -121,6 +121,7 @@ class _LoginCard extends StatefulWidget {
 class _LoginCardState extends State<_LoginCard> {
   final TextEditingController _userIdController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
+  final FocusNode _passwordFocus = FocusNode();
   bool _obscurePassword = true;
   bool _isLoading = false;
 
@@ -128,10 +129,23 @@ class _LoginCardState extends State<_LoginCard> {
   void dispose() {
     _userIdController.dispose();
     _passwordController.dispose();
+    _passwordFocus.dispose();
     super.dispose();
   }
 
+  /// Enter in the User ID field: go to Password if it is still empty,
+  /// otherwise log in straight away.
+  void _onUserIdSubmitted(String _) {
+    if (_passwordController.text.isEmpty) {
+      _passwordFocus.requestFocus();
+    } else {
+      _handleLogin();
+    }
+  }
+
   Future<void> _handleLogin() async {
+    // Ignore repeat Enter presses while a login is already running.
+    if (_isLoading) return;
     final userId = _userIdController.text.trim();
     final password = _passwordController.text;
 
@@ -150,6 +164,7 @@ class _LoginCardState extends State<_LoginCard> {
     });
 
     final user = await UserRepository.authenticate(userId, password);
+    if (!mounted) return;
 
     setState(() {
       _isLoading = false;
@@ -171,6 +186,12 @@ class _LoginCardState extends State<_LoginCard> {
       }
     } else {
       if (mounted) {
+        // Select the password so it can be retyped straight away.
+        _passwordFocus.requestFocus();
+        _passwordController.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _passwordController.text.length,
+        );
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Invalid User ID or Password'),
@@ -235,6 +256,12 @@ class _LoginCardState extends State<_LoginCard> {
               const SizedBox(height: 8),
               TextFormField(
                 controller: _userIdController,
+                autofocus: true,
+                textInputAction: TextInputAction.next,
+                onFieldSubmitted: _onUserIdSubmitted,
+                // Empty handler stops Flutter's default focus change on
+                // Enter; _onUserIdSubmitted decides where focus goes.
+                onEditingComplete: () {},
                 decoration: InputDecoration(
                   hintText: 'Enter your user ID',
                   hintStyle: TextStyle(
@@ -281,7 +308,14 @@ class _LoginCardState extends State<_LoginCard> {
               const SizedBox(height: 8),
               TextFormField(
                 controller: _passwordController,
+                focusNode: _passwordFocus,
                 obscureText: _obscurePassword,
+                textInputAction: TextInputAction.done,
+                // Enter in the password field logs in.
+                onFieldSubmitted: (_) => _handleLogin(),
+                // Keep focus here on Enter so a wrong password can be
+                // retyped without clicking back into the field.
+                onEditingComplete: () {},
                 decoration: InputDecoration(
                   hintText: 'Enter your password',
                   hintStyle: TextStyle(

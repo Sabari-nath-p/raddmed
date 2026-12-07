@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' show log;
 
 import 'package:flutter/material.dart';
 import 'package:raddmed/Models/Enums/UserType.dart';
@@ -14,6 +15,7 @@ import 'package:raddmed/Repositories/PatientRepository.dart';
 import 'package:raddmed/Repositories/ProcedureRepository.dart';
 import 'package:raddmed/Screens/AdminSettingsScreen/AdminSettingsScreen.dart';
 import 'package:raddmed/Screens/AuthenticationScreen/AuthenticationScreen.dart';
+import 'package:raddmed/Widgets/DeviceExitHandshake.dart';
 import 'package:raddmed/Widgets/UnifiedHeader.dart';
 import 'package:raddmed/Models/Enums/InstrumentAccess.dart';
 
@@ -562,7 +564,13 @@ class _QuickActionsCard extends StatelessWidget {
   const _QuickActionsCard({required this.currentUser});
 
   void _showInfusionDialog(BuildContext context) {
-    showDialog(context: context, builder: (_) => _InfusionDialog());
+    // Not dismissible by tapping outside: closing must go through _close()
+    // so the device handshake (04 → PAGE 7) runs.
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const _InfusionDialog(),
+    );
   }
 
   @override
@@ -684,6 +692,12 @@ class _InfusionDialogState extends State<_InfusionDialog> {
   int _flowRate = 0; // 0–250 Liter/min
   bool _isRunning = false;
 
+  /// The flow rate last sent to the device while running (null when
+  /// stopped). When the on-screen value differs, UPDATE FLOW RATE is enabled.
+  int? _sentFlowRate;
+
+  bool get _hasPendingRate => _isRunning && _sentFlowRate != _flowRate;
+
   Timer? _repeatTimer;
 
   @override
@@ -694,7 +708,10 @@ class _InfusionDialogState extends State<_InfusionDialog> {
   }
 
   void _toggleInfusion() {
-    setState(() => _isRunning = !_isRunning);
+    setState(() {
+      _isRunning = !_isRunning;
+      _sentFlowRate = _isRunning ? _flowRate : null;
+    });
     if (_isRunning) {
       _serial.sendInfusionFlowRate(
         _flowRate.toDouble(),
@@ -705,21 +722,46 @@ class _InfusionDialogState extends State<_InfusionDialog> {
     }
   }
 
-  void _close() {
-    if (_isRunning) {
-      _serial.sendPump(false);
+  /// While infusion is running: send the flow rate currently on screen.
+  void _updateFlowRate() {
+    if (!_hasPendingRate) return;
+    _serial.sendInfusionFlowRate(_flowRate.toDouble());
+    setState(() => _sentFlowRate = _flowRate);
+  }
+
+  bool _closing = false;
+
+  Future<void> _close() async {
+    if (_closing) return;
+    _closing = true;
+    try {
+      _repeatTimer?.cancel();
+      if (_isRunning) {
+        _serial.sendPump(false);
+        setState(() {
+          _isRunning = false;
+          _sentFlowRate = null;
+        });
+      }
+      // Send 04 and wait for PAGE 7 (4 s); on timeout or no connection the
+      // user gets Retry / Exit (Exit = 04 + AC, then wait 5 s).
+      await runDeviceExitHandshake(
+        context,
+        log: (msg, level) => log('Infusion close: $msg [$level]'),
+      );
+      if (mounted) Navigator.of(context).pop();
+    } finally {
+      _closing = false;
     }
-    _serial.sendSync();
-    _repeatTimer?.cancel();
-    Navigator.of(context).pop();
   }
 
   void _setFlowRate(int value) {
     final clamped = value.clamp(0, 250);
     if (clamped == _flowRate) return;
+    // Local UI only: the flow rate is sent to the device once, when
+    // START INFUSION is pressed (see _toggleInfusion), not while sliding
+    // or stepping.
     setState(() => _flowRate = clamped);
-
-    _serial.sendInfusionFlowRate(_flowRate.toDouble());
   }
 
   void _step(int delta) {
@@ -751,6 +793,17 @@ class _InfusionDialogState extends State<_InfusionDialog> {
 
   @override
   Widget build(BuildContext context) {
+    // Esc / system back also goes through _close() and its device handshake.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _close();
+      },
+      child: _buildDialog(),
+    );
+  }
+
+  Widget _buildDialog() {
     const cyan = Color(0xFF0891B2);
     const navyDark = Color(0xFF0D1B2A);
     const borderCol = Color(0xFFE4E8EF);
@@ -1028,6 +1081,52 @@ class _InfusionDialogState extends State<_InfusionDialog> {
                   ),
 
                   const SizedBox(height: 20),
+
+                  // Update button — only while running. Enabled once the
+                  // on-screen rate differs from the rate sent to the device.
+                  if (_isRunning) ...[
+                    if (_hasPendingRate)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          'Device running at $_sentFlowRate Liter/min. '
+                          'Press UPDATE to apply $_flowRate.',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFFEA580C),
+                          ),
+                        ),
+                      ),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _hasPendingRate ? _updateFlowRate : null,
+                        icon: const Icon(Icons.sync_rounded, size: 20),
+                        label: const Text(
+                          'UPDATE FLOW RATE',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: cyan,
+                          side: BorderSide(
+                            color: _hasPendingRate ? cyan : borderCol,
+                            width: 1.5,
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
 
                   // Start / Stop button
                   SizedBox(

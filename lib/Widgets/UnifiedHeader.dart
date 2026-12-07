@@ -81,7 +81,20 @@ class UnifiedHeader extends StatelessWidget {
             ],
           ),
           if (trailing != null)
-            trailing!
+            // Shrinks to the space left and scrolls sideways instead of
+            // overflowing when the window is narrow.
+            Flexible(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 16),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: trailing!,
+                  ),
+                ),
+              ),
+            )
           else if (currentUser != null)
             _UserProfile(currentUser: currentUser!),
         ],
