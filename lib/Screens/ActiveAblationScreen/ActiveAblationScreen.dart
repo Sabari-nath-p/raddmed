@@ -2113,50 +2113,60 @@ class _BigParamControl extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(icon, size: 16 * ui, color: locked ? _kSubText : color),
-            const SizedBox(width: 6),
+            Icon(icon, size: 22 * ui, color: locked ? _kSubText : color),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
                 label,
                 style: TextStyle(
-                  fontSize: 14,
+                  fontSize: 18,
                   fontWeight: FontWeight.w700,
                   color: locked ? _kSubText : _kNavy,
                 ),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            // Value display badge — green border when SET is confirmed
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              padding: EdgeInsets.symmetric(
-                horizontal: 10 * ui,
-                vertical: 6 * ui,
-              ),
-              decoration: BoxDecoration(
-                color: (locked ? _kSubText : color).withOpacity(0.1),
-                borderRadius: BorderRadius.circular(8),
-                // border: isSet && !locked
-                //     ? Border.all(color: _kGreen, width: 2)
-                //     : null,
-              ),
-              child: Text(
-                '$value $unit',
-                style: TextStyle(
-                  color: locked ? _kSubText : color,
-                  fontSize: 30,
-                  fontWeight: FontWeight.w900,
+            // Value display badge — green border when SET is confirmed.
+            // FittedBox keeps the larger number from overflowing narrow cards.
+            Flexible(
+              flex: 0,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 12 * ui,
+                    vertical: 8 * ui,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (locked ? _kSubText : color).withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    // border: isSet && !locked
+                    //     ? Border.all(color: _kGreen, width: 2)
+                    //     : null,
+                  ),
+                  child: Text(
+                    '$value $unit',
+                    style: TextStyle(
+                      color: locked ? _kSubText : color,
+                      fontSize: 35,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
                 ),
               ),
             ),
             // SET button — turns green with checkmark when confirmed
             if (onSet != null) ...[
-              const SizedBox(width: 6),
+              const SizedBox(width: 8),
               GestureDetector(
                 onTap: locked ? null : () => onSet!(value),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
-                  padding: EdgeInsets.all(10 * ui),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 16 * ui,
+                    vertical: 14 * ui,
+                  ),
                   decoration: BoxDecoration(
                     color: locked
                         ? Colors.grey.shade100
@@ -2179,7 +2189,7 @@ class _BigParamControl extends StatelessWidget {
                       if (isSet && !locked) ...[
                         Icon(
                           Icons.check_rounded,
-                          size: 15 * ui,
+                          size: 20 * ui,
                           color: _kGreen,
                         ),
                         const SizedBox(width: 3),
@@ -2187,7 +2197,7 @@ class _BigParamControl extends StatelessWidget {
                       Text(
                         'SET',
                         style: TextStyle(
-                          fontSize: 13,
+                          fontSize: 17,
                           fontWeight: FontWeight.w900,
                           letterSpacing: 1,
                           color: locked ? _kSubText : confirmedColor,
@@ -2200,7 +2210,7 @@ class _BigParamControl extends StatelessWidget {
             ],
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 14),
         Row(
           children: [
             // Decrease (tap = -step, long-press = auto-repeat)
@@ -2219,7 +2229,7 @@ class _BigParamControl extends StatelessWidget {
                   children: [
                     SliderTheme(
                       data: SliderTheme.of(context).copyWith(
-                        trackHeight: 22 * ui,
+                        trackHeight: 30 * ui,
                         activeTrackColor: locked
                             ? _kSubText.withOpacity(0.3)
                             : color,
@@ -2227,11 +2237,11 @@ class _BigParamControl extends StatelessWidget {
                         thumbColor: locked ? _kSubText : color,
                         overlayColor: color.withOpacity(0.15),
                         thumbShape: RoundSliderThumbShape(
-                          enabledThumbRadius: 14 * ui,
+                          enabledThumbRadius: 19 * ui,
                         ),
                         trackShape: const RoundedRectSliderTrackShape(),
                         overlayShape: RoundSliderOverlayShape(
-                          overlayRadius: 22 * ui,
+                          overlayRadius: 30 * ui,
                         ),
                       ),
                       child: Slider(
@@ -2257,7 +2267,7 @@ class _BigParamControl extends StatelessWidget {
                         Text(
                           hint,
                           style: const TextStyle(
-                            fontSize: 10,
+                            fontSize: 13,
                             color: _kSubText,
                           ),
                         ),
@@ -2265,7 +2275,7 @@ class _BigParamControl extends StatelessWidget {
                         Text(
                           '${(pct * 100).toInt()}%',
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 14,
                             color: locked ? _kSubText : color,
                             fontWeight: FontWeight.w600,
                           ),
@@ -2339,8 +2349,8 @@ class _BigStepBtnState extends State<_BigStepBtn> {
       onLongPressEnd: widget.enabled ? (_) => _stopAutoRepeat() : null,
       onLongPressCancel: widget.enabled ? _stopAutoRepeat : null,
       child: Container(
-        width: 52 * ui,
-        height: 52 * ui,
+        width: 68 * ui,
+        height: 68 * ui,
         decoration: BoxDecoration(
           color: widget.enabled
               ? widget.color.withOpacity(0.1)
@@ -2352,7 +2362,7 @@ class _BigStepBtnState extends State<_BigStepBtn> {
         ),
         child: Icon(
           widget.icon,
-          size: 26 * ui,
+          size: 34 * ui,
           color: widget.enabled ? widget.color : _kSubText.withOpacity(0.4),
         ),
       ),
