@@ -77,6 +77,10 @@ class SerialService {
   SerialPortReader? _reader;
   StreamSubscription<Uint8List>? _readerSub;
   String? _connectedPortName;
+
+  /// The last port opened successfully. Kept after [disconnect] so a retry
+  /// can reopen it (see [reconnect]).
+  String? _lastPortName;
   final StringBuffer _buffer = StringBuffer();
 
   // ── Public state ───────────────────────────────────────────────────────────
@@ -156,6 +160,7 @@ class SerialService {
       // they inherit whatever the master side sets.
 
       _connectedPortName = portName;
+      _lastPortName = portName;
 
       // Start listening
       _reader = SerialPortReader(_port!, timeout: 100);
@@ -189,6 +194,15 @@ class SerialService {
       _port = null;
       return false;
     }
+  }
+
+  /// Closes and reopens the last used port (e.g. after the cable was
+  /// replugged). Returns false when there is no known port or it can't be
+  /// opened.
+  bool reconnect() {
+    final name = _connectedPortName ?? _lastPortName;
+    if (name == null) return false;
+    return connect(name);
   }
 
   // ── Disconnect ─────────────────────────────────────────────────────────────

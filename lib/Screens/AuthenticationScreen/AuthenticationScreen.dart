@@ -7,6 +7,9 @@ import 'package:raddmed/Models/Enums/UserType.dart';
 class AuthenticationScreen extends StatelessWidget {
   const AuthenticationScreen({super.key});
 
+  /// Below this width the branding panel is hidden and the card is centred.
+  static const double _wideBreakpoint = 900;
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -19,89 +22,49 @@ class AuthenticationScreen extends StatelessWidget {
 
           // Foreground UI Layer
           Positioned.fill(
-            child: Row(
-              children: [
-                // Left Panel - Branding & Marketing
-                Expanded(
-                  flex: 9,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 60.0, top: 60.0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const _BrandLogo(),
-                        const SizedBox(height: 16),
-                        const Text(
-                          'PRECISION. SAFETY. BETTER OUTCOMES.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 1.2,
-                            color: Color(0xFF1B2332),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        const _CustomDivider(),
-                        const SizedBox(height: 32),
-                        const Text(
-                          'Advanced Ablation.',
-                          style: TextStyle(
-                            fontSize: 32,
-                            fontWeight: FontWeight.w900,
-                            color: Color(0xFF1B2332),
-                            height: 1.2,
-                          ),
-                        ),
-                        const Text(
-                          'Trusted Technology.',
-                          style: TextStyle(
-                            fontSize: 32,
-                            fontWeight: FontWeight.w900,
-                            color: Color(0xFFE31820),
-                            height: 1.2,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'Engineered for precision.\nDesigned for better patient outcomes.',
-                          style: TextStyle(
-                            fontSize: 16,
-                            color: Colors.grey.shade600,
-                            height: 1.5,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= _wideBreakpoint;
+                final compact = constraints.maxWidth < 480;
 
-                // Right Panel - Authentication Card
-                Expanded(
-                  flex: 11,
-                  child: Column(
-                    children: [
-                      const Spacer(),
-                      // Center the card in the available space
-                      Center(
+                final cardPanel = _CardPanel(
+                  minHeight: constraints.maxHeight,
+                  compact: compact,
+                );
+
+                if (!wide) return cardPanel;
+
+                return Row(
+                  children: [
+                    // Left Panel - Branding & Marketing
+                    Expanded(
+                      flex: 9,
+                      child: SingleChildScrollView(
                         child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 420),
-                          child: const _LoginCard(),
+                          constraints: BoxConstraints(
+                            minHeight: constraints.maxHeight,
+                          ),
+                          child: Align(
+                            alignment: Alignment.topLeft,
+                            child: Padding(
+                              padding: EdgeInsets.only(
+                                left: constraints.maxWidth >= 1200 ? 60 : 32,
+                                top: 60,
+                                right: 16,
+                                bottom: 24,
+                              ),
+                              child: const _BrandingPanel(),
+                            ),
+                          ),
                         ),
                       ),
-                      const Spacer(),
-                      // Footer Copyright
-                      const Padding(
-                        padding: EdgeInsets.only(bottom: 24.0),
-                        child: Text(
-                          '© 2026 RADDMED. All rights reserved.',
-                          style: TextStyle(color: Colors.white54, fontSize: 12),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                    ),
+
+                    // Right Panel - Authentication Card
+                    Expanded(flex: 11, child: cardPanel),
+                  ],
+                );
+              },
             ),
           ),
         ],
@@ -110,9 +73,109 @@ class AuthenticationScreen extends StatelessWidget {
   }
 }
 
+// --- Component: Branding & marketing text (wide layouts only) ---
+class _BrandingPanel extends StatelessWidget {
+  const _BrandingPanel();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _BrandLogo(),
+        const SizedBox(height: 16),
+        const Text(
+          'PRECISION. SAFETY. BETTER OUTCOMES.',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.2,
+            color: Color(0xFF1B2332),
+          ),
+        ),
+        const SizedBox(height: 12),
+        const _CustomDivider(),
+        const SizedBox(height: 32),
+        const Text(
+          'Advanced Ablation.',
+          style: TextStyle(
+            fontSize: 32,
+            fontWeight: FontWeight.w900,
+            color: Color(0xFF1B2332),
+            height: 1.2,
+          ),
+        ),
+        const Text(
+          'Trusted Technology.',
+          style: TextStyle(
+            fontSize: 32,
+            fontWeight: FontWeight.w900,
+            color: Color(0xFFE31820),
+            height: 1.2,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'Engineered for precision.\nDesigned for better patient outcomes.',
+          style: TextStyle(
+            fontSize: 16,
+            color: Colors.grey.shade600,
+            height: 1.5,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// --- Component: Card + footer, scrollable so it never overflows ---
+class _CardPanel extends StatelessWidget {
+  final double minHeight;
+  final bool compact;
+  const _CardPanel({
+    required this.minHeight,
+    required this.compact,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: minHeight),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? 12 : 24,
+                vertical: 24,
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: _LoginCard(compact: compact),
+              ),
+            ),
+            // Footer Copyright
+            const Padding(
+              padding: EdgeInsets.only(bottom: 24.0),
+              child: Text(
+                '© 2026 RADDMED. All rights reserved.',
+                style: TextStyle(color: Colors.white54, fontSize: 12),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 // --- Component: Login Card ---
 class _LoginCard extends StatefulWidget {
-  const _LoginCard();
+  /// Narrow screens: tighter card padding.
+  final bool compact;
+  const _LoginCard({this.compact = false});
 
   @override
   State<_LoginCard> createState() => _LoginCardState();
@@ -205,7 +268,9 @@ class _LoginCardState extends State<_LoginCard> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 48.0, vertical: 40.0),
+      padding: widget.compact
+          ? const EdgeInsets.symmetric(horizontal: 20.0, vertical: 28.0)
+          : const EdgeInsets.symmetric(horizontal: 48.0, vertical: 40.0),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),

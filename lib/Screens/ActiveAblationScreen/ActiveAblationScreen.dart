@@ -263,16 +263,12 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
                 'Footswitch pressed — Pump turning ON.',
                 level: 'success',
               );
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (!mounted) return;
-                // Endovascular pump is driven by the flow-rate command, not
-                // the generic pump on/off command — send the real flow value.
-                _serial.sendPumpFlowRate(_pumpFlow.toDouble());
-                _log(
-                  'PUMP ON (footswitch triggered) — sent Flow Rate $_pumpFlow L/min',
-                  level: 'warning',
-                );
-              });
+              // The flow-rate command was already sent at the pump click;
+              // the footswitch only flips the pump to "running" in the UI.
+              _scheduleLog(
+                'PUMP RUNNING at $_pumpFlow L/min (footswitch received)',
+                level: 'warning',
+              );
               break;
             }
 
@@ -348,19 +344,18 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
               break;
             }
 
-            // ── Endovascular: pedal release re-arms the pump wait so the
-            // next press turns it back on (dead-man switch). Only applies
-            // while the oven isn't running — i.e. still in the pump-hold
-            // phase (phase 1) — so it never fires as a side effect of
-            // pausing the oven mid-ablation. No serial command is sent on
-            // release — only the motor-ON flow-rate command is ever sent,
-            // and only for a real footswitch button-ON press. ──
+            // ── Endovascular: pedal release puts the running pump back into
+            // "waiting for footswitch" so the next press shows it running
+            // again. Only while the oven isn't running, so it never fires
+            // as a side effect of pausing the oven. No serial command is
+            // sent — the pump is only switched off by the pump button
+            // (Flow Rate 0). ──
             if (_isEndoMode(_mode) && _isPumpOn && !_isOvenOn) {
               _isPumpOn = false;
               _pumpOnAt = null;
               _pumpWaiting = true;
               _scheduleLog(
-                'Footswitch released — Pump turning OFF (no command sent).',
+                'Footswitch released — pump waiting for footswitch (no command sent).',
                 level: 'warning',
               );
             }
@@ -458,7 +453,9 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
   // Continuous:  pump turns ON immediately after SET; oven requires pump ON.
   // Footswitch:  pump turns ON immediately; oven armed by button + footswitch.
   // Endovascular:
-  //   Phase 1 — click Pump → wait for footswitch → pump turns ON.
+  //   Phase 1 — click Pump → send flow-rate command → wait for footswitch
+  //             → pump shows running. Release → back to waiting.
+  //             Click again → Flow Rate 0 → off.
   //   Phase 2 — pump OFF → click Oven → wait for footswitch → oven starts.
   void _togglePump() {
     // ── Endovascular mode ──
@@ -497,12 +494,13 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
         return;
       }
 
-      // Arm only — do NOT send the flow-rate ON command here. It is only
-      // ever sent from the footswitch-pressed handler in _onSerialData,
-      // once the real tm0.en=1 signal arrives.
+      // Click sends the flow-rate (activate) command and then waits for
+      // the footswitch — the pump is shown as running only once the
+      // footswitch press arrives (no command is sent from the footswitch).
+      _serial.sendPumpFlowRate(_pumpFlow.toDouble());
       setState(() => _pumpWaiting = true);
       _log(
-        'Endovascular: waiting for footswitch to turn pump ON…',
+        'Sent Flow Rate $_pumpFlow L/min — waiting for footswitch…',
         level: 'warning',
       );
       return;

@@ -689,14 +689,8 @@ class _InfusionDialog extends StatefulWidget {
 
 class _InfusionDialogState extends State<_InfusionDialog> {
   final _serial = SerialService.instance;
-  int _flowRate = 0; // 0–250 Liter/min
+  int _flowRate = 0; // 0–250 ml/min
   bool _isRunning = false;
-
-  /// The flow rate last sent to the device while running (null when
-  /// stopped). When the on-screen value differs, UPDATE FLOW RATE is enabled.
-  int? _sentFlowRate;
-
-  bool get _hasPendingRate => _isRunning && _sentFlowRate != _flowRate;
 
   Timer? _repeatTimer;
 
@@ -710,7 +704,6 @@ class _InfusionDialogState extends State<_InfusionDialog> {
   void _toggleInfusion() {
     setState(() {
       _isRunning = !_isRunning;
-      _sentFlowRate = _isRunning ? _flowRate : null;
     });
     if (_isRunning) {
       _serial.sendInfusionFlowRate(
@@ -720,13 +713,6 @@ class _InfusionDialogState extends State<_InfusionDialog> {
     } else {
       _serial.sendPump(false);
     }
-  }
-
-  /// While infusion is running: send the flow rate currently on screen.
-  void _updateFlowRate() {
-    if (!_hasPendingRate) return;
-    _serial.sendInfusionFlowRate(_flowRate.toDouble());
-    setState(() => _sentFlowRate = _flowRate);
   }
 
   bool _closing = false;
@@ -740,7 +726,6 @@ class _InfusionDialogState extends State<_InfusionDialog> {
         _serial.sendPump(false);
         setState(() {
           _isRunning = false;
-          _sentFlowRate = null;
         });
       }
       // Send 04 and wait for PAGE 7 (4 s); on timeout or no connection the
@@ -960,7 +945,7 @@ class _InfusionDialogState extends State<_InfusionDialog> {
                         const Padding(
                           padding: EdgeInsets.only(bottom: 10),
                           child: Text(
-                            'Liter/min',
+                            'ml/min',
                             style: TextStyle(
                               fontSize: 22,
                               fontWeight: FontWeight.w600,
@@ -1013,7 +998,7 @@ class _InfusionDialogState extends State<_InfusionDialog> {
                       const SizedBox(width: 12),
                       // Range label
                       Text(
-                        '0 – 250 Liter/min',
+                        '0 – 250 ml/min',
                         style: TextStyle(
                           fontSize: 12,
                           color: subText,
@@ -1075,58 +1060,12 @@ class _InfusionDialogState extends State<_InfusionDialog> {
                       min: 0,
                       max: 250,
                       divisions: 250,
-                      label: '$_flowRate Liter/min',
+                      label: '$_flowRate ml/min',
                       onChanged: (value) => _setFlowRate(value.round()),
                     ),
                   ),
 
                   const SizedBox(height: 20),
-
-                  // Update button — only while running. Enabled once the
-                  // on-screen rate differs from the rate sent to the device.
-                  if (_isRunning) ...[
-                    if (_hasPendingRate)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text(
-                          'Device running at $_sentFlowRate Liter/min. '
-                          'Press UPDATE to apply $_flowRate.',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFFEA580C),
-                          ),
-                        ),
-                      ),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: _hasPendingRate ? _updateFlowRate : null,
-                        icon: const Icon(Icons.sync_rounded, size: 20),
-                        label: const Text(
-                          'UPDATE FLOW RATE',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.5,
-                          ),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: cyan,
-                          side: BorderSide(
-                            color: _hasPendingRate ? cyan : borderCol,
-                            width: 1.5,
-                          ),
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
 
                   // Start / Stop button
                   SizedBox(

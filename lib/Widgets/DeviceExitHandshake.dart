@@ -25,7 +25,7 @@ enum _ErrorChoice { retry, exit }
 ///    The reply arrives → done.
 /// 2. No reply, or the port is not connected (then nothing is sent) → show a
 ///    "Connection Error" dialog with **Retry** and **Exit**.
-///    - Retry → start again at step 1.
+///    - Retry → reopen the last used port, then start again at step 1.
 ///    - Exit  → if connected, send `04` then `AC` and wait up to 5 s for
 ///      `page 7`; then leave, whether or not the reply came, so the user
 ///      is never stuck on the screen. If not connected, leave without
@@ -71,7 +71,15 @@ Future<void> runDeviceExitHandshake(
       connected: serial.isConnected,
     );
     if (choice == _ErrorChoice.retry) {
-      l('Retrying device handshake.', 'warning');
+      // Reopen the port first (the cable may have been replugged), then
+      // run the handshake again from step 1.
+      final reopened = serial.reconnect();
+      l(
+        reopened
+            ? 'Reconnected to ${serial.connectedPort}. Retrying device handshake.'
+            : 'Could not reconnect to the port. Retrying device handshake.',
+        reopened ? 'success' : 'warning',
+      );
       continue;
     }
 
