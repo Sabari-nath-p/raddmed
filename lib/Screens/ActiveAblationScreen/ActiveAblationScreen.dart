@@ -863,8 +863,8 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
     _log('Procedure ended by user.', level: 'warning');
 
     // Send 04 and wait for the device to confirm with PAGE 7 (4 s). On
-    // timeout or no connection the user gets Retry / Exit; Exit sends
-    // 04 + AC and waits 5 s more. See runDeviceExitHandshake.
+    // timeout or no connection the user gets Retry / Exit; Exit sends AC,
+    // waits up to 5 s for PAGE 7, then sends 04. See runDeviceExitHandshake.
     await runDeviceExitHandshake(
       context,
       log: (msg, level) {
@@ -1347,9 +1347,11 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
   /// false: rows take their natural height (narrow, scrolling layout), and
   /// on very narrow windows each pair stacks one control per row.
   Widget _buildParametersPanel({bool fillHeight = true}) {
-    // Parameters are locked only while the oven (ablation) is actively running
-    // (including while paused — the procedure is still considered in progress).
-    final locked = _isOvenOn;
+    // Parameters are locked while the pump is on or waiting for the
+    // footswitch, and while the oven is armed (waiting) or running (including
+    // paused).
+    final locked =
+        _isOvenOn || _isPumpOn || _pumpWaiting || _awaitingFootswitch;
     final stack = !fillHeight && _screenW < _kParamStackBreakpoint;
     final gap = 12 * _ui;
     final rowGap = 10 * _ui;
@@ -2332,6 +2334,13 @@ class _BigStepBtnState extends State<_BigStepBtn> {
   void _stopAutoRepeat() {
     _repeatTimer?.cancel();
     _repeatTimer = null;
+  }
+
+  @override
+  void didUpdateWidget(_BigStepBtn oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The button can lock while held (e.g. a footswitch press).
+    if (!widget.enabled) _stopAutoRepeat();
   }
 
   @override

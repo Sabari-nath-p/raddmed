@@ -26,7 +26,7 @@ import 'package:flutter_libserialport/flutter_libserialport.dart';
 /// | 18   | `18{VAL}\n`  | Set infusion flow rate               |
 /// | 21   | `2101\n`     | Timer/cycle end (Footswitch/Endovorus) |
 /// | 04   | `04\n`       | Device sync/reset — sent on port connect, on opening the Create Ablation and Active Ablation screens, on ending the procedure, and on closing Infusion Mode |
-/// | AC   | `AC`         | Forced exit — sent right after `04` when the user picks "Exit" in the connection-error dialog (see `DeviceExitHandshake`) |
+/// | AC   | `AC`         | Forced exit — sent when the user picks "Exit" in the connection-error dialog; `04` follows after the `page 7` reply or timeout (see `DeviceExitHandshake`) |
 ///
 /// ### Incoming (Device → App)
 /// Current (Nextion-style) format — plain decimal values, no scaling.
@@ -41,7 +41,7 @@ import 'package:flutter_libserialport/flutter_libserialport.dart';
 /// | `n3.val`  | `n3.val=160\xFF\xFF\xFF` | Edge temperature, direct value (°C)          |
 /// | `tm0.en`  | `tm0.en=1\xFF\xFF\xFF`   | Footswitch PRESSED (level signal, held down) |
 /// |           | `tm0.en=0\xFF\xFF\xFF`   | Footswitch RELEASED                          |
-/// | `page N`  | `page 7\xFF\xFF\xFF`     | Device switched to page N. `page 7` is the reply to `04` / `04`+`AC` that confirms it is safe to leave Active Ablation / Infusion Mode. Also accepted: `PAGE7`, `page=7`, and the binary Nextion page-id reply `0x66 0x07`. |
+/// | `page N`  | `page 7\xFF\xFF\xFF`     | Device switched to page N. `page 7` is the reply to `04` / `AC` that confirms it is safe to leave Active Ablation / Infusion Mode. Also accepted: `PAGE7`, `page=7`, and the binary Nextion page-id reply `0x66 0x07`. |
 ///
 /// The footswitch is a level (dead-man) signal, not a one-shot pulse. Most
 /// of the time it only drives the app's LOCAL UI/timer state — but it DOES
@@ -268,8 +268,8 @@ class SerialService {
   /// and Infusion Mode close.
   bool sendSync() => send('04');
 
-  /// Send `AC` — forced-exit command, sent right after `04` when the user
-  /// chooses "Exit" in the connection-error dialog.
+  /// Send `AC` — forced-exit command, sent when the user chooses "Exit" in the
+  /// connection-error dialog.
   bool sendExit() => send('AC');
 
   // ── Request / reply ────────────────────────────────────────────────────────

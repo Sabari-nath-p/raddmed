@@ -10,7 +10,7 @@ typedef HandshakeLogger = void Function(String message, String level);
 /// How long the device has to reply `page 7` after `04`.
 const kExitSyncTimeout = Duration(seconds: 4);
 
-/// How long the device has to reply `page 7` after the forced exit `04` + `AC`.
+/// How long the device has to reply `page 7` after the forced exit `AC`.
 const kExitForceTimeout = Duration(seconds: 5);
 
 /// The page the device reports when it is back on its idle screen.
@@ -26,8 +26,8 @@ enum _ErrorChoice { retry, exit }
 /// 2. No reply, or the port is not connected (then nothing is sent) → show a
 ///    "Connection Error" dialog with **Retry** and **Exit**.
 ///    - Retry → reopen the last used port, then start again at step 1.
-///    - Exit  → if connected, send `04` then `AC` and wait up to 5 s for
-///      `page 7`; then leave, whether or not the reply came, so the user
+///    - Exit  → if connected, send `AC`, wait up to 5 s for `page 7`, then
+///      send `04`; then leave, whether or not the reply came, so the user
 ///      is never stuck on the screen. If not connected, leave without
 ///      sending anything.
 ///
@@ -88,13 +88,13 @@ Future<void> runDeviceExitHandshake(
       l('Exited without device confirmation (port not connected).', 'warning');
       return;
     }
-    l('Serial: Sent SYNC (04) + EXIT (AC), waiting for PAGE 7...', 'warning');
+    l('Serial: Sent EXIT (AC), waiting for PAGE 7...', 'warning');
     if (!context.mounted) return;
     final ok = await _withWaitingDialog(
       context,
       'Exiting... waiting for device',
       () => serial.sendAndAwaitPage(
-        const ['04', 'AC'],
+        const ['AC'],
         page: kExitConfirmPage,
         timeout: kExitForceTimeout,
       ),
@@ -106,6 +106,8 @@ Future<void> runDeviceExitHandshake(
                 'after exit. Leaving anyway.',
       ok ? 'success' : 'error',
     );
+    // `04` goes out only after the wait for `AC` is over.
+    if (serial.sendSync()) l('Serial: Sent SYNC (04).');
     return;
   }
 }

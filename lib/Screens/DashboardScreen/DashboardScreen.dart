@@ -702,6 +702,7 @@ class _InfusionDialogState extends State<_InfusionDialog> {
   }
 
   void _toggleInfusion() {
+    _stopRepeating();
     setState(() {
       _isRunning = !_isRunning;
     });
@@ -729,7 +730,7 @@ class _InfusionDialogState extends State<_InfusionDialog> {
         });
       }
       // Send 04 and wait for PAGE 7 (4 s); on timeout or no connection the
-      // user gets Retry / Exit (Exit = 04 + AC, then wait 5 s).
+      // user gets Retry / Exit (Exit = AC, wait up to 5 s, then 04).
       await runDeviceExitHandshake(
         context,
         log: (msg, level) => log('Infusion close: $msg [$level]'),
@@ -741,6 +742,7 @@ class _InfusionDialogState extends State<_InfusionDialog> {
   }
 
   void _setFlowRate(int value) {
+    if (_isRunning) return; // locked while the pump is on
     final clamped = value.clamp(0, 250);
     if (clamped == _flowRate) return;
     // Local UI only: the flow rate is sent to the device once, when
@@ -795,6 +797,10 @@ class _InfusionDialogState extends State<_InfusionDialog> {
     const subText = Color(0xFF8A96A8);
     const green = Color(0xFF00C896);
     const red = Color(0xFFE3192B);
+
+    // The flow rate cannot be changed while the infusion is running.
+    final canDecrease = !_isRunning && _flowRate > 0;
+    final canIncrease = !_isRunning && _flowRate < 250;
 
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -965,8 +971,8 @@ class _InfusionDialogState extends State<_InfusionDialog> {
                       // Minus (tap = -1, long-press = continuous)
                       Expanded(
                         child: GestureDetector(
-                          onTap: _flowRate > 0 ? () => _step(-1) : null,
-                          onLongPressStart: _flowRate > 0
+                          onTap: canDecrease ? () => _step(-1) : null,
+                          onLongPressStart: canDecrease
                               ? (_) => _startRepeating(-1)
                               : null,
                           onLongPressEnd: (_) => _stopRepeating(),
@@ -975,12 +981,12 @@ class _InfusionDialogState extends State<_InfusionDialog> {
                             duration: const Duration(milliseconds: 150),
                             height: 56,
                             decoration: BoxDecoration(
-                              color: _flowRate > 0
+                              color: canDecrease
                                   ? cyan.withOpacity(0.08)
                                   : Colors.grey.shade100,
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
-                                color: _flowRate > 0
+                                color: canDecrease
                                     ? cyan.withOpacity(0.3)
                                     : borderCol,
                               ),
@@ -988,7 +994,7 @@ class _InfusionDialogState extends State<_InfusionDialog> {
                             child: Icon(
                               Icons.remove_rounded,
                               size: 28,
-                              color: _flowRate > 0
+                              color: canDecrease
                                   ? cyan
                                   : subText.withOpacity(0.4),
                             ),
@@ -1009,8 +1015,8 @@ class _InfusionDialogState extends State<_InfusionDialog> {
                       // Plus (tap = +1, long-press = continuous)
                       Expanded(
                         child: GestureDetector(
-                          onTap: _flowRate < 250 ? () => _step(1) : null,
-                          onLongPressStart: _flowRate < 250
+                          onTap: canIncrease ? () => _step(1) : null,
+                          onLongPressStart: canIncrease
                               ? (_) => _startRepeating(1)
                               : null,
                           onLongPressEnd: (_) => _stopRepeating(),
@@ -1019,12 +1025,12 @@ class _InfusionDialogState extends State<_InfusionDialog> {
                             duration: const Duration(milliseconds: 150),
                             height: 56,
                             decoration: BoxDecoration(
-                              color: _flowRate < 250
+                              color: canIncrease
                                   ? cyan.withOpacity(0.08)
                                   : Colors.grey.shade100,
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
-                                color: _flowRate < 250
+                                color: canIncrease
                                     ? cyan.withOpacity(0.3)
                                     : borderCol,
                               ),
@@ -1032,7 +1038,7 @@ class _InfusionDialogState extends State<_InfusionDialog> {
                             child: Icon(
                               Icons.add_rounded,
                               size: 28,
-                              color: _flowRate < 250
+                              color: canIncrease
                                   ? cyan
                                   : subText.withOpacity(0.4),
                             ),
@@ -1048,6 +1054,8 @@ class _InfusionDialogState extends State<_InfusionDialog> {
                     data: SliderTheme.of(context).copyWith(
                       trackHeight: 6,
                       activeTrackColor: cyan,
+                      disabledActiveTrackColor: subText.withOpacity(0.3),
+                      disabledThumbColor: subText,
                       inactiveTrackColor: Colors.grey.shade200,
                       thumbColor: cyan,
                       overlayColor: cyan.withOpacity(0.15),
@@ -1061,7 +1069,9 @@ class _InfusionDialogState extends State<_InfusionDialog> {
                       max: 250,
                       divisions: 250,
                       label: '$_flowRate ml/min',
-                      onChanged: (value) => _setFlowRate(value.round()),
+                      onChanged: _isRunning
+                          ? null
+                          : (value) => _setFlowRate(value.round()),
                     ),
                   ),
 
