@@ -131,6 +131,7 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
   // ── Serial service ─────────────────────────────────────────────────────────
   final _serial = SerialService.instance;
   StreamSubscription<SerialCommand>? _serialSub;
+  StreamSubscription<String>? _rawSub; // TEMP: remove in next build
 
   // ── Sensor values (from serial) ────────────────────────────────────────────
   double _shaftTemp = 0.0;
@@ -174,6 +175,8 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
 
     // Subscribe to serial data stream
     _serialSub = _serial.dataStream.listen(_onSerialData);
+    // TEMP (remove in next build): record everything received.
+    _rawSub = _serial.rawStream.listen((raw) => _log('RX: $raw', level: 'rx'));
 
     // Send activation command on screen open:
     //   1100 → Continuous mode
@@ -198,6 +201,7 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
   @override
   void dispose() {
     _serialSub?.cancel();
+    _rawSub?.cancel(); // TEMP: remove in next build
     _ovenTimer?.cancel();
     _pulseCtrl.dispose();
     super.dispose();
@@ -381,7 +385,13 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
         '${n.hour.toString().padLeft(2, '0')}:${n.minute.toString().padLeft(2, '0')}:${n.second.toString().padLeft(2, '0')}';
     setState(() {
       _logs.insert(0, _LogEntry(time: t, message: msg, level: level));
-      if (_logs.length > 120) _logs.removeLast();
+      // TEMP (remove in next build): RX entries have their own limit so they
+      // don't push the procedure events out of the log.
+      final isRx = level == 'rx';
+      bool sameKind(_LogEntry e) => (e.level == 'rx') == isRx;
+      if (_logs.where(sameKind).length > (isRx ? 300 : 120)) {
+        _logs.removeAt(_logs.lastIndexWhere(sameKind));
+      }
     });
   }
 

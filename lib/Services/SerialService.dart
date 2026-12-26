@@ -94,6 +94,10 @@ class SerialService {
   final _dataCtrl = StreamController<SerialCommand>.broadcast();
   Stream<SerialCommand> get dataStream => _dataCtrl.stream;
 
+  // TEMP (remove in next build): every received chunk, for the activity log.
+  final _rawCtrl = StreamController<String>.broadcast();
+  Stream<String> get rawStream => _rawCtrl.stream;
+
   // ── Configuration ──────────────────────────────────────────────────────────
   int baudRate = 115200;
 
@@ -382,10 +386,11 @@ class SerialService {
     try {
       final chunk = String.fromCharCodes(data);
       _buffer.write(chunk);
-      // Raw bytes, to diagnose noise on the line.
-      log(
-        "RAW : ${data.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ')}",
-      );
+      // TEMP (remove in next build): raw bytes, to diagnose noise on the line.
+      final hex = data.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ');
+      final text = chunk.replaceAll(_noiseRegex, '.');
+      log("RAW : $hex | $text");
+      _rawCtrl.add('$hex | $text');
 
       while (true) {
         final content = _buffer.toString();
@@ -620,6 +625,7 @@ class SerialService {
     disconnect();
     _statusCtrl.close();
     _dataCtrl.close();
+    _rawCtrl.close();
   }
 
   void sendShaftTemp(int v) {
