@@ -41,7 +41,7 @@ import 'package:flutter_libserialport/flutter_libserialport.dart';
 /// | `n3.val`  | `n3.val=160\xFF\xFF\xFF` | Edge temperature, direct value (°C)          |
 /// | `tm0.en`  | `tm0.en=1\xFF\xFF\xFF`   | Footswitch PRESSED (level signal, held down) |
 /// |           | `tm0.en=0\xFF\xFF\xFF`   | Footswitch RELEASED                          |
-/// | `page N`  | `page 7\xFF\xFF\xFF`     | Device switched to page N. `page 7` is the reply to `04` / `AC` that confirms it is safe to leave Active Ablation / Infusion Mode. Also accepted: `PAGE7`, `page=7`, and the binary Nextion page-id reply `0x66 0x07`. |
+/// | `page N`  | `page 7\xFF\xFF\xFF`     | Device switched to page N. `page 7` is the reply to `04` / `AC` that confirms it is safe to leave Active Ablation / Infusion Mode. Also accepted: `PAGE7`, `page=7`, noise around or inside the text, a missing terminator, and the binary Nextion page-id reply `0x66 0x07`. |
 ///
 /// The footswitch is a level (dead-man) signal, not a one-shot pulse. Most
 /// of the time it only drives the app's LOCAL UI/timer state — but it DOES
@@ -382,6 +382,10 @@ class SerialService {
     try {
       final chunk = String.fromCharCodes(data);
       _buffer.write(chunk);
+      // Raw bytes, to diagnose noise on the line.
+      log(
+        "RAW : ${data.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ')}",
+      );
 
       while (true) {
         final content = _buffer.toString();
@@ -420,6 +424,15 @@ class SerialService {
           );
         }
       }
+
+      // A page reply whose terminator was lost or corrupted would otherwise
+      // sit in the buffer forever.
+      final pending = _buffer.toString();
+      final page = pageFrom(pending);
+      if (page == 7) {
+        _buffer.clear();
+        _emitPage(page!, pending);
+      }
     } catch (e, st) {
       log("Serial receive error: $e", stackTrace: st);
       _buffer.clear(); // drop whatever partial data caused the failure
@@ -433,34 +446,45 @@ class SerialService {
     }
   }
 
-  /// `page 7`, `PAGE7`, `page=7` … → 7
-  static final _pageRegex = RegExp(r'^page\s*=?\s*(\d+)$', caseSensitive: false);
+  /// `page 7` anywhere in the text: any case, with up to 4 non-digit
+  /// characters (space, `=`, noise) before the number.
+  static final _pageRegex = RegExp(
+    r'p\s*a\s*g\s*e[^0-9]{0,4}(\d+)',
+    caseSensitive: false,
+  );
+
+  /// Anything outside printable ASCII, i.e. line noise.
+  static final _noiseRegex = RegExp(r'[^\x20-\x7E]');
+
+  /// The page number reported in [text], or null when there is none. Noise
+  /// around or inside the message is ignored.
+  static int? pageFrom(String text) {
+    // Binary Nextion "current page id" reply: 0x66 <pageId> FF FF FF.
+    if (text.length >= 2 && text.codeUnitAt(text.length - 2) == 0x66) {
+      final id = text.codeUnitAt(text.length - 1);
+      if (id < 0x20) return id;
+    }
+    final match = _pageRegex.firstMatch(text.replaceAll(_noiseRegex, ''));
+    return match == null ? null : int.tryParse(match.group(1)!);
+  }
+
+  void _emitPage(int page, String raw) {
+    _dataCtrl.add(
+      SerialCommand(
+        type: SerialCommandType.page,
+        value: page.toDouble(),
+        raw: raw,
+      ),
+    );
+  }
 
   void _parseLine(String line) {
     print(line);
 
     // ── Page change ─────────────────────────────────────────────────────────
-    // Text form: `page 7` (any case, optional space / `=`).
-    final pageMatch = _pageRegex.firstMatch(line);
-    if (pageMatch != null) {
-      _dataCtrl.add(
-        SerialCommand(
-          type: SerialCommandType.page,
-          value: double.parse(pageMatch.group(1)!),
-          raw: line,
-        ),
-      );
-      return;
-    }
-    // Binary Nextion "current page id" reply: 0x66 <pageId> FF FF FF.
-    if (line.length == 2 && line.codeUnitAt(0) == 0x66) {
-      _dataCtrl.add(
-        SerialCommand(
-          type: SerialCommandType.page,
-          value: line.codeUnitAt(1).toDouble(),
-          raw: line,
-        ),
-      );
+    final page = pageFrom(line);
+    if (page != null) {
+      _emitPage(page, line);
       return;
     }
 
