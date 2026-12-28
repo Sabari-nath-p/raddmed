@@ -565,7 +565,7 @@ class _QuickActionsCard extends StatelessWidget {
 
   void _showInfusionDialog(BuildContext context) {
     // Not dismissible by tapping outside: closing must go through _close()
-    // so the device handshake (04 → PAGE 7) runs.
+    // so the device handshake (AC → PAGE 7 → 04) runs.
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -709,10 +709,7 @@ class _InfusionDialogState extends State<_InfusionDialog> {
     if (_isRunning) {
       _serial.sendInfusionFlowRate(
         _flowRate.toDouble(),
-      ); // ensure flow rate is set before starting
-      _serial.sendPump(true);
-    } else {
-      _serial.sendPump(false);
+      );
     }
   }
 
@@ -724,13 +721,11 @@ class _InfusionDialogState extends State<_InfusionDialog> {
     try {
       _repeatTimer?.cancel();
       if (_isRunning) {
-        _serial.sendPump(false);
         setState(() {
           _isRunning = false;
         });
       }
-      // Send 04 and wait for PAGE 7 (4 s); on timeout or no connection the
-      // user gets Retry / Exit (Exit = AC, wait up to 5 s, then 04).
+      // Send AC, wait up to 5 s for PAGE 7, then send 04.
       await runDeviceExitHandshake(
         context,
         log: (msg, level) => log('Infusion close: $msg [$level]'),
@@ -1116,16 +1111,6 @@ class _InfusionDialogState extends State<_InfusionDialog> {
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
               child: Row(
                 children: [
-                  Icon(Icons.info_outline, size: 14, color: subText),
-                  const SizedBox(width: 6),
-                  Text(
-                    'CMD: ${_isRunning ? "1401 (ON)" : "1400 (OFF)"}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: subText,
-                      fontFamily: 'monospace',
-                    ),
-                  ),
                   const Spacer(),
                   TextButton(
                     onPressed: _close,

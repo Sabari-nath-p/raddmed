@@ -872,9 +872,8 @@ class _ActiveAblationScreenState extends State<ActiveAblationScreen>
     });
     _log('Procedure ended by user.', level: 'warning');
 
-    // Send 04 and wait for the device to confirm with PAGE 7 (4 s). On
-    // timeout or no connection the user gets Retry / Exit; Exit sends AC,
-    // waits up to 5 s for PAGE 7, then sends 04. See runDeviceExitHandshake.
+    // Send AC, wait up to 5 s for PAGE 7, then send 04. See
+    // runDeviceExitHandshake.
     await runDeviceExitHandshake(
       context,
       log: (msg, level) {
