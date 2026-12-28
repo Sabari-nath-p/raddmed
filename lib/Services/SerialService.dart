@@ -181,7 +181,15 @@ class SerialService {
 
       _statusCtrl.add(
         SerialConnectionStatus(connected: true, portName: portName),
+       
       );
+       var config = _port!.config;
+
+         config.setFlowControl(SerialPortFlowControl.none);
+         config.dtr = SerialPortDsr.invalid;
+         config.rts = SerialPortDsr.invalid;
+        _port!.config = config;
+
       return true;
     } catch (e) {
       _statusCtrl.add(
