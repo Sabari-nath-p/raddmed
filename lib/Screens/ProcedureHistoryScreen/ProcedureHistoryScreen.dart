@@ -699,6 +699,7 @@ class _ProcedureHistoryScreenState extends State<ProcedureHistoryScreen> {
         try {
           final entries = (jsonDecode(p.procedureLog!) as List)
               .map((e) => _LogEntry.fromJson(e as Map<String, dynamic>))
+              .where((e) => e.level != 'rx')
               .toList();
           for (final e in entries) {
             final row = [
@@ -1149,6 +1150,7 @@ class ProcedureDetailScreen extends StatelessWidget {
     try {
       return (jsonDecode(procedure.procedureLog!) as List)
           .map((e) => _LogEntry.fromJson(e as Map<String, dynamic>))
+          .where((e) => e.level != 'rx')
           .toList();
     } catch (_) {
       return [];

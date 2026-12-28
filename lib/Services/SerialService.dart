@@ -94,9 +94,6 @@ class SerialService {
   final _dataCtrl = StreamController<SerialCommand>.broadcast();
   Stream<SerialCommand> get dataStream => _dataCtrl.stream;
 
-  // TEMP (remove in next build): every received chunk, for the activity log.
-  final _rawCtrl = StreamController<String>.broadcast();
-  Stream<String> get rawStream => _rawCtrl.stream;
 
   // ── Configuration ──────────────────────────────────────────────────────────
   int baudRate = 115200;
@@ -288,6 +285,9 @@ class SerialService {
   /// connected, and `false` when a send fails, the port disconnects while
   /// waiting, or [timeout] passes.
   ///
+  /// With [repeatEvery], the last command is sent again at that interval until
+  /// the wait is over.
+  ///
   /// The listener is attached BEFORE the first command is written, so a
   /// fast reply cannot be missed.
   Future<bool> sendAndAwaitPage(
@@ -295,6 +295,7 @@ class SerialService {
     int page = 7,
     required Duration timeout,
     Duration gap = const Duration(milliseconds: 100),
+    Duration? repeatEvery,
   }) async {
     if (!isConnected) return false;
 
@@ -312,6 +313,7 @@ class SerialService {
       if (!s.connected) finish(false);
     });
     final timer = Timer(timeout, () => finish(false));
+    Timer? repeater;
 
     try {
       for (var i = 0; i < commands.length; i++) {
@@ -322,9 +324,15 @@ class SerialService {
           break;
         }
       }
+      if (repeatEvery != null && !done.isCompleted) {
+        repeater = Timer.periodic(repeatEvery, (_) {
+          if (!done.isCompleted && !send(commands.last)) finish(false);
+        });
+      }
       return await done.future;
     } finally {
       timer.cancel();
+      repeater?.cancel();
       await dataSub.cancel();
       await statusSub.cancel();
     }
@@ -387,11 +395,9 @@ class SerialService {
     try {
       final chunk = String.fromCharCodes(data);
       _buffer.write(chunk);
-      // TEMP (remove in next build): raw bytes, to diagnose noise on the line.
       final hex = data.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ');
       final text = chunk.replaceAll(_noiseRegex, '.');
       log("RAW : $hex | $text");
-      _rawCtrl.add('$hex | $text');
 
       while (true) {
         final content = _buffer.toString();
@@ -626,7 +632,6 @@ class SerialService {
     disconnect();
     _statusCtrl.close();
     _dataCtrl.close();
-    _rawCtrl.close();
   }
 
   void sendShaftTemp(int v) {

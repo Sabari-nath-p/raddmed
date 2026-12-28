@@ -694,6 +694,23 @@ class _InfusionDialogState extends State<_InfusionDialog> {
 
   Timer? _repeatTimer;
 
+  /// Sends the flow rate several times after START, so one lost command does
+  /// not leave the device without it.
+  Timer? _flowSendTimer;
+  static const _flowSendCount = 5;
+  static const _flowSendInterval = Duration(milliseconds: 200);
+
+  void _sendFlowRateRepeatedly() {
+    _flowSendTimer?.cancel();
+    final rate = _flowRate.toDouble();
+    _serial.sendInfusionFlowRate(rate);
+    var sent = 1;
+    _flowSendTimer = Timer.periodic(_flowSendInterval, (timer) {
+      _serial.sendInfusionFlowRate(rate);
+      if (++sent >= _flowSendCount) timer.cancel();
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -707,9 +724,9 @@ class _InfusionDialogState extends State<_InfusionDialog> {
       _isRunning = !_isRunning;
     });
     if (_isRunning) {
-      _serial.sendInfusionFlowRate(
-        _flowRate.toDouble(),
-      );
+      _sendFlowRateRepeatedly();
+    } else {
+      _flowSendTimer?.cancel();
     }
   }
 
@@ -720,6 +737,7 @@ class _InfusionDialogState extends State<_InfusionDialog> {
     _closing = true;
     try {
       _repeatTimer?.cancel();
+      _flowSendTimer?.cancel();
       if (_isRunning) {
         setState(() {
           _isRunning = false;
@@ -770,6 +788,7 @@ class _InfusionDialogState extends State<_InfusionDialog> {
   @override
   void dispose() {
     _repeatTimer?.cancel();
+    _flowSendTimer?.cancel();
     super.dispose();
   }
 

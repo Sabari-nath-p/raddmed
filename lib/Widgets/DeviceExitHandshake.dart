@@ -10,6 +10,9 @@ typedef HandshakeLogger = void Function(String message, String level);
 /// How long the device has to reply `page 7` after the exit command `AC`.
 const kExitTimeout = Duration(seconds: 5);
 
+/// How often `AC` is sent again while waiting for `page 7`.
+const kExitRepeatInterval = Duration(milliseconds: 200);
+
 /// Pause before `04`, so the device sees it as a separate command from `AC`
 /// even when the `page 7` reply arrives at once.
 const kExitSyncDelay = Duration(milliseconds: 500);
@@ -20,8 +23,8 @@ const kExitConfirmPage = 7;
 /// The device handshake used to leave the Active Ablation screen and to close
 /// Infusion Mode. Returns once the caller may leave.
 ///
-/// Port connected: send `AC`, wait up to 5 s for `page 7`, pause briefly, then
-/// send `04`; leave whether or not the reply came, so the user is never stuck
+/// Port connected: send `AC` every 200 ms until `page 7` arrives (at most 5 s),
+/// pause briefly, then send `04`; leave whether or not the reply came, so the user is never stuck
 /// on the screen. Port not connected: leave without sending anything.
 ///
 /// A blocking "Exiting..." dialog is shown during the wait.
@@ -44,6 +47,7 @@ Future<void> runDeviceExitHandshake(
       const ['AC'],
       page: kExitConfirmPage,
       timeout: kExitTimeout,
+      repeatEvery: kExitRepeatInterval,
     );
     l(
       ok
